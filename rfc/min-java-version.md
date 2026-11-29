@@ -152,3 +152,31 @@ The existing per-major directory is unchanged and remains the unit of sharing:
 | New launcher | Minimum / policy enforced | Exactly today's behavior |
 | Old jDeploy CLI | Fields passed through unchanged on publish | Unchanged |
 | Old installer, jdeploy.com | Ignored | Unchanged |
+
+## Implementation notes (refinements agreed during implementation)
+
+- **Invalid fields at launch time.** The CLI rejects bad values when packaging. If a launcher still
+  receives an invalid `minJavaVersion`, a major mismatch, or an unknown `javaUpdatePolicy`, it logs a
+  warning and treats the field as absent (`minimum`). It never fails a launch over it.
+- **Background mode** (`--jdeploy:background`) only selects among installed runtimes and never
+  downloads, consistent with its existing "no update check" rule. Command mode is the same.
+- **Bundled macOS runtime precedence.** If the bundled `Contents/jre` satisfies the minimum, it is used
+  even when a newer shared runtime exists (today's precedence). Only a bundled runtime below the
+  minimum, or of unknown version, falls through to the shared cache.
+- **Version probe before downloading.** Before downloading, the launcher asks the provider which version
+  is the latest of the major, using its metadata endpoint (no archive download). Examples: Zulu
+  `bundles/latest/?…` gives `java_version`; Adoptium `assets/latest/<major>/hotspot` and Liberica
+  `releases` give the version; for JBR it reads the release tag. It downloads only when that version
+  satisfies the minimum (or, for `latest-patch-on-app-update`, is newer than the best installed one).
+  If a probe is unavailable, it falls back to download-and-compare, at most once per process.
+- **Unattainable minimum.** When a probe found that the latest available build is below the minimum,
+  the launcher records it in `<basedir>.latest-check` and skips the network for 6 hours, only warning.
+  Otherwise it checks on every launch.
+- **Lock timeout:** 5 minutes.
+- **jDeploy bundler cache** stores archives rather than extracted folders, so versioned bundler entries
+  are archives (`jre27fx-27.0.1.1.zip`), staged under a unique `.staging-*` name in the same folder
+  and renamed into place. The bundler and the `jdeploy.js` shim do not use the launcher's lock file.
+- **Legacy Java 8 forms** accepted in `minJavaVersion`: only `1.8.0`, `1.8.0_NNN` and `8uNNN`
+  (with a major of 8). Runtime `release` versions are parsed leniently, including `1.8` and `1.N`.
+- The `jdeploy.js` shim still honours `JDEPLOY_JAVA_HOME_OVERRIDE` below the minimum (with a warning),
+  because it is an explicit user override.
