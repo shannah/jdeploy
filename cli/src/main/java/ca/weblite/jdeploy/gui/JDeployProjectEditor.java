@@ -878,6 +878,20 @@ public class JDeployProjectEditor {
                 }
             }
 
+            // Validate the minimum Java version / update policy with the same rules as `jdeploy package`
+            if (javaRuntimePanel != null) {
+                String runtimeError = javaRuntimePanel.validateRuntimeRequirements();
+                if (runtimeError != null) {
+                    JOptionPane.showMessageDialog(
+                        frame,
+                        runtimeError,
+                        "Invalid Java Runtime Settings",
+                        JOptionPane.ERROR_MESSAGE
+                    );
+                    return; // Don't save
+                }
+            }
+
             // Save metadata panel first to ensure jdeploy object is created
             projectMetadataPanel.save(packageJSON);
 

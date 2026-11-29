@@ -277,13 +277,17 @@ public class Bundler {
                             jvmSpecification.javafx,
                             platform,
                             arch,
-                            bitness
+                            bitness,
+                            // When set, select/download a JVM whose release-file version satisfies it;
+                            // fails the build if the latest available build is still older.
+                            jvmSpecification.minJavaVersion
                     )
             );
 
             if (app.getNpmVersion() != null && !app.getNpmVersion().isEmpty()) {
                 // Add a qualifier to the version so that auto updates don't go beyond
-                // what the bundled VM can handle
+                // what the bundled VM can handle. The qualifier stays major-only (e.g. [jre27fx]) even when
+                // minJavaVersion is set: it must equal the release's javaVersion (rfc/min-java-version.md).
                 app.setNpmVersion(app.getNpmVersion() + "[" +
                         (jvmSpecification.jdk? "jdk" : "jre") +
                         jvmSpecification.javaVersion +

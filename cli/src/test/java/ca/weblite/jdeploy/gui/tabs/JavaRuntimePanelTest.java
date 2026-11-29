@@ -494,4 +494,106 @@ class JavaRuntimePanelTest {
         assertNotNull(panel.getSingleton().getToolTipText());
         assertTrue(panel.getSingleton().getToolTipText().contains("instance"));
     }
+
+    // ========== MINIMUM JAVA VERSION / UPDATE POLICY ==========
+
+    @Test
+    @DisplayName("Should round-trip minJavaVersion and javaUpdatePolicy")
+    void testMinJavaVersionRoundTrip() {
+        JSONObject jdeploy = new JSONObject();
+        jdeploy.put("javaVersion", "21");
+        jdeploy.put("minJavaVersion", "21.0.5");
+        jdeploy.put("javaUpdatePolicy", "latest-patch-on-app-update");
+
+        panel.load(jdeploy);
+
+        assertEquals("21.0.5", panel.getMinJavaVersion().getText());
+        assertEquals(JavaRuntimePanel.POLICY_LATEST_PATCH_LABEL, panel.getJavaUpdatePolicy().getSelectedItem());
+        assertNull(panel.validateRuntimeRequirements());
+        assertFalse(panel.getMinJavaVersionError().isVisible());
+
+        JSONObject saved = new JSONObject();
+        panel.save(saved);
+        assertEquals("21", saved.getString("javaVersion"));
+        assertEquals("21.0.5", saved.getString("minJavaVersion"));
+        assertEquals("latest-patch-on-app-update", saved.getString("javaUpdatePolicy"));
+    }
+
+    @Test
+    @DisplayName("Should default to no minimum and the default policy")
+    void testMinJavaVersionDefaults() {
+        JSONObject jdeploy = new JSONObject();
+        jdeploy.put("javaVersion", "21");
+        panel.load(jdeploy);
+
+        assertEquals("", panel.getMinJavaVersion().getText());
+        assertEquals(JavaRuntimePanel.POLICY_DEFAULT_LABEL, panel.getJavaUpdatePolicy().getSelectedItem());
+
+        panel.save(jdeploy);
+        assertFalse(jdeploy.has("minJavaVersion"));
+        assertFalse(jdeploy.has("javaUpdatePolicy"));
+    }
+
+    @Test
+    @DisplayName("Should remove minJavaVersion when blank and javaUpdatePolicy for the default")
+    void testMinJavaVersionRemovedWhenBlank() {
+        JSONObject jdeploy = new JSONObject();
+        jdeploy.put("javaVersion", "21");
+        jdeploy.put("minJavaVersion", "21.0.5");
+        jdeploy.put("javaUpdatePolicy", "minimum");
+        panel.load(jdeploy);
+        assertEquals(JavaRuntimePanel.POLICY_DEFAULT_LABEL, panel.getJavaUpdatePolicy().getSelectedItem());
+
+        panel.getMinJavaVersion().setText("   ");
+        panel.save(jdeploy);
+
+        assertFalse(jdeploy.has("minJavaVersion"));
+        assertFalse(jdeploy.has("javaUpdatePolicy"));
+    }
+
+    @Test
+    @DisplayName("Should trim minJavaVersion on save")
+    void testMinJavaVersionTrimmed() {
+        panel.getJavaVersion().setSelectedItem("21");
+        panel.getMinJavaVersion().setText(" 21.0.5+11 ");
+        JSONObject jdeploy = new JSONObject();
+        panel.save(jdeploy);
+        assertEquals("21.0.5+11", jdeploy.getString("minJavaVersion"));
+    }
+
+    @Test
+    @DisplayName("Should show an inline error for an invalid or mismatched minimum")
+    void testMinJavaVersionInlineError() {
+        panel.getJavaVersion().setSelectedItem("21");
+
+        panel.getMinJavaVersion().setText("21.0.5-ea");
+        assertNotNull(panel.validateRuntimeRequirements());
+        assertTrue(panel.getMinJavaVersionError().isVisible());
+        assertTrue(panel.getMinJavaVersionError().getText().contains("jdeploy.minJavaVersion"));
+
+        panel.getMinJavaVersion().setText("17.0.9");
+        assertTrue(panel.getMinJavaVersionError().isVisible());
+        assertTrue(panel.getMinJavaVersionError().getText().contains("jdeploy.javaVersion"));
+
+        // Changing the major to match clears the error.
+        panel.getJavaVersion().setSelectedItem("17");
+        assertNull(panel.validateRuntimeRequirements());
+        assertFalse(panel.getMinJavaVersionError().isVisible());
+
+        panel.getMinJavaVersion().setText("");
+        assertFalse(panel.getMinJavaVersionError().isVisible());
+    }
+
+    @Test
+    @DisplayName("Should fire change events for the minimum version and policy")
+    void testMinJavaVersionChangeEvents() {
+        panel.addChangeListener(evt -> changeListenerCallCount.incrementAndGet());
+
+        panel.getMinJavaVersion().setText("21.0.5");
+        int afterText = changeListenerCallCount.get();
+        assertTrue(afterText > 0);
+
+        panel.getJavaUpdatePolicy().setSelectedItem(JavaRuntimePanel.POLICY_LATEST_PATCH_LABEL);
+        assertTrue(changeListenerCallCount.get() > afterText);
+    }
 }

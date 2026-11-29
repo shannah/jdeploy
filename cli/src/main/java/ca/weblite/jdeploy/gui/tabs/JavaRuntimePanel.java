@@ -1,5 +1,6 @@
 package ca.weblite.jdeploy.gui.tabs;
 
+import ca.weblite.jdeploy.app.JavaRuntimeRequirements;
 import ca.weblite.jdeploy.gui.util.SwingUtils;
 import com.jgoodies.forms.layout.CellConstraints;
 import com.jgoodies.forms.layout.FormLayout;
@@ -66,6 +67,12 @@ public class JavaRuntimePanel extends JPanel {
     private JComboBox<String> jdkProvider;
     private JComboBox<String> jbrVariant;
     private JLabel jbrVariantLabel;
+    private JTextField minJavaVersion;
+    private JLabel minJavaVersionError;
+    private JComboBox<String> javaUpdatePolicy;
+
+    static final String POLICY_DEFAULT_LABEL = "Default (minimum)";
+    static final String POLICY_LATEST_PATCH_LABEL = "Latest patch on app update";
 
     private ActionListener changeListener;
 
@@ -77,6 +84,7 @@ public class JavaRuntimePanel extends JPanel {
         initializeUI();
         initJdkProviderListener();
         initSelectJarFileListener();
+        initMinJavaVersionValidation();
         updateJbrVariantVisibility();
     }
 
@@ -84,6 +92,7 @@ public class JavaRuntimePanel extends JPanel {
         root = new JPanel();
         root.setLayout(new FormLayout(
                 "fill:max(d;4px):noGrow,left:4dlu:noGrow,fill:d:grow,left:4dlu:noGrow,fill:max(d;4px):noGrow",
+                "center:max(d;4px):noGrow,top:4dlu:noGrow,center:max(d;4px):noGrow,top:4dlu:noGrow," +
                 "center:max(d;4px):noGrow,top:4dlu:noGrow,center:max(d;4px):noGrow,top:4dlu:noGrow," +
                 "center:max(d;4px):noGrow,top:4dlu:noGrow,center:max(d;4px):noGrow,top:4dlu:noGrow," +
                 "center:max(d;4px):noGrow,top:4dlu:noGrow,center:max(d;4px):noGrow,top:4dlu:noGrow," +
@@ -110,35 +119,98 @@ public class JavaRuntimePanel extends JPanel {
         javaVersion = new JComboBox<>(new String[]{"25", "24", "21", "20", "17", "11", "8"});
         root.add(javaVersion, cc.xy(3, 3));
 
-        // Row 5: Requires JavaFX
+        // Row 5: Minimum Java version (jdeploy.minJavaVersion), with an inline validation message
+        JLabel minJavaVersionLabel = new JLabel("Minimum Java version");
+        root.add(minJavaVersionLabel, cc.xy(1, 5));
+
+        minJavaVersion = new JTextField();
+        minJavaVersion.setToolTipText("Optional. The oldest runtime of the selected Java version the app accepts, " +
+                "e.g. 21.0.5. Launchers update a cached runtime that is older. Leave empty for no minimum.");
+        minJavaVersionError = new JLabel(" ");
+        minJavaVersionError.setForeground(Color.RED);
+        minJavaVersionError.setVisible(false);
+        JPanel minJavaVersionPanel = new JPanel(new BorderLayout());
+        minJavaVersionPanel.setOpaque(false);
+        minJavaVersionPanel.add(minJavaVersion, BorderLayout.CENTER);
+        minJavaVersionPanel.add(minJavaVersionError, BorderLayout.SOUTH);
+        root.add(minJavaVersionPanel, cc.xy(3, 5));
+
+        // Row 7: Java update policy (jdeploy.javaUpdatePolicy)
+        JLabel javaUpdatePolicyLabel = new JLabel("Java update policy");
+        root.add(javaUpdatePolicyLabel, cc.xy(1, 7));
+
+        javaUpdatePolicy = new JComboBox<>(new String[]{POLICY_DEFAULT_LABEL, POLICY_LATEST_PATCH_LABEL});
+        javaUpdatePolicy.setToolTipText("Default: only update a cached runtime when it is older than the minimum " +
+                "Java version. Latest patch on app update: also install the newest patch of the Java version " +
+                "whenever the app is updated.");
+        root.add(javaUpdatePolicy, cc.xy(3, 7));
+
+        // Row 9: Requires JavaFX
         requiresJavaFX = new JCheckBox("Requires JavaFX");
-        root.add(requiresJavaFX, cc.xy(3, 5));
+        root.add(requiresJavaFX, cc.xy(3, 9));
 
-        // Row 7: Requires Full JDK
+        // Row 11: Requires Full JDK
         requiresFullJDK = new JCheckBox("Requires Full JDK");
-        root.add(requiresFullJDK, cc.xy(3, 7));
+        root.add(requiresFullJDK, cc.xy(3, 11));
 
-        // Row 9: JDK Provider
+        // Row 13: JDK Provider
         JLabel jdkProviderLabel = new JLabel("JDK Provider");
-        root.add(jdkProviderLabel, cc.xy(1, 9));
+        root.add(jdkProviderLabel, cc.xy(1, 13));
 
         jdkProvider = new JComboBox<>(new String[]{"Auto (Recommended)", "JetBrains Runtime (JBR)"});
         jdkProvider.setToolTipText("Auto: Automatically selects the best JDK provider for your platform (Zulu, Adoptium, or Liberica). JBR: Use JetBrains Runtime for applications requiring JCEF or enhanced rendering.");
-        root.add(jdkProvider, cc.xy(3, 9));
+        root.add(jdkProvider, cc.xy(3, 13));
 
-        // Row 11: JBR Variant
+        // Row 15: JBR Variant
         jbrVariantLabel = new JLabel("JBR Variant");
-        root.add(jbrVariantLabel, cc.xy(1, 11));
+        root.add(jbrVariantLabel, cc.xy(1, 15));
 
         jbrVariant = new JComboBox<>(new String[]{"Default", "JCEF"});
         jbrVariant.setToolTipText("JBR variant to use. Default uses standard or standard+SDK based on whether JDK is required. JCEF includes Chromium Embedded Framework for embedded browsers.");
-        root.add(jbrVariant, cc.xy(3, 11));
+        root.add(jbrVariant, cc.xy(3, 15));
 
-        // Row 13: Singleton Application
+        // Row 17: Singleton Application
         singleton = new JCheckBox("Singleton Application");
         singleton.setToolTipText("Only allow one instance of this application to run at a time. " +
             "Additional launches will forward files to the existing instance.");
-        root.add(singleton, cc.xy(3, 13));
+        root.add(singleton, cc.xy(3, 17));
+    }
+
+    private void initMinJavaVersionValidation() {
+        SwingUtils.addChangeListenerTo(minJavaVersion, this::updateMinJavaVersionError);
+        // Re-validate when the major version changes: the minimum must have the same major.
+        javaVersion.addItemListener(evt -> updateMinJavaVersionError());
+    }
+
+    private void updateMinJavaVersionError() {
+        String error = validateRuntimeRequirements();
+        minJavaVersionError.setText(error == null ? " " : error);
+        minJavaVersionError.setVisible(error != null);
+        Container parent = root.getParent();
+        if (parent != null) {
+            parent.revalidate();
+            parent.repaint();
+        }
+    }
+
+    /**
+     * Validates the minimum Java version and update policy with the same rules as {@code jdeploy package}.
+     *
+     * @return the error message, or null when valid.
+     */
+    public String validateRuntimeRequirements() {
+        Object selectedMajor = javaVersion.getSelectedItem();
+        return JavaRuntimeRequirements.validate(
+                selectedMajor == null ? null : selectedMajor.toString(),
+                minJavaVersion.getText(),
+                getSelectedJavaUpdatePolicy()
+        );
+    }
+
+    private String getSelectedJavaUpdatePolicy() {
+        return POLICY_LATEST_PATCH_LABEL.equals(javaUpdatePolicy.getSelectedItem())
+                ? JavaRuntimeRequirements.POLICY_LATEST_PATCH_ON_APP_UPDATE
+                : null;
     }
 
     private void initJdkProviderListener() {
@@ -283,6 +355,17 @@ public class JavaRuntimePanel extends JPanel {
 
         singleton.setSelected(jdeploy.optBoolean("singleton", false));
 
+        minJavaVersion.setText(jdeploy.has(JavaRuntimeRequirements.MIN_JAVA_VERSION_KEY)
+                ? String.valueOf(jdeploy.get(JavaRuntimeRequirements.MIN_JAVA_VERSION_KEY))
+                : "");
+        javaUpdatePolicy.setSelectedItem(
+                JavaRuntimeRequirements.POLICY_LATEST_PATCH_ON_APP_UPDATE.equals(
+                        jdeploy.optString(JavaRuntimeRequirements.JAVA_UPDATE_POLICY_KEY, null))
+                        ? POLICY_LATEST_PATCH_LABEL
+                        : POLICY_DEFAULT_LABEL
+        );
+        updateMinJavaVersionError();
+
         updateJbrVariantVisibility();
     }
 
@@ -343,6 +426,22 @@ public class JavaRuntimePanel extends JPanel {
         } else {
             jdeploy.remove("singleton");
         }
+
+        // Save minJavaVersion (removed when blank)
+        String minJavaVersionText = minJavaVersion.getText().trim();
+        if (!minJavaVersionText.isEmpty()) {
+            jdeploy.put(JavaRuntimeRequirements.MIN_JAVA_VERSION_KEY, minJavaVersionText);
+        } else {
+            jdeploy.remove(JavaRuntimeRequirements.MIN_JAVA_VERSION_KEY);
+        }
+
+        // Save javaUpdatePolicy (removed for the default, "minimum")
+        String policy = getSelectedJavaUpdatePolicy();
+        if (policy != null) {
+            jdeploy.put(JavaRuntimeRequirements.JAVA_UPDATE_POLICY_KEY, policy);
+        } else {
+            jdeploy.remove(JavaRuntimeRequirements.JAVA_UPDATE_POLICY_KEY);
+        }
     }
 
     public void addChangeListener(ActionListener listener) {
@@ -361,6 +460,12 @@ public class JavaRuntimePanel extends JPanel {
             }
         });
         jbrVariant.addItemListener(evt -> fireChangeEvent());
+        SwingUtils.addChangeListenerTo(minJavaVersion, this::fireChangeEvent);
+        javaUpdatePolicy.addItemListener(evt -> {
+            if (evt.getStateChange() == ItemEvent.SELECTED) {
+                fireChangeEvent();
+            }
+        });
     }
 
     private void fireChangeEvent() {
@@ -400,5 +505,17 @@ public class JavaRuntimePanel extends JPanel {
 
     public JButton getSelectJarFileButton() {
         return selectJarFile;
+    }
+
+    public JTextField getMinJavaVersion() {
+        return minJavaVersion;
+    }
+
+    public JLabel getMinJavaVersionError() {
+        return minJavaVersionError;
+    }
+
+    public JComboBox<String> getJavaUpdatePolicy() {
+        return javaUpdatePolicy;
     }
 }

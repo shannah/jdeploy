@@ -1,6 +1,7 @@
 package ca.weblite.jdeploy.jvmdownloader;
 
 import java.io.BufferedInputStream;
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
@@ -50,10 +51,7 @@ public class ZuluJVMDownloader implements JVMDownloader {
         String bitness = overrideBitness != null ? overrideBitness : "64";
         String ext = getExt(platform, javafx, arch);
 
-        String urlStr = ZULU_BASE_URL + "java_version=" + version +
-                "&ext=" + ext + "&bundle_type=" + bundleType +
-                "&javafx=" + javafxStr + "&arch=" + arch +
-                "&hw_bitness=" + bitness + "&os=" + platform;
+        String urlStr = buildUrl(version, bundleType, javafxStr, platform, arch, bitness, ext);
         System.out.println("Downloading: " + urlStr);
         String versionStr = bundleType + version + (javafx ? "fx" : "");
         Path fileName = basedir.resolve(versionStr + "." + ext);
@@ -64,27 +62,74 @@ public class ZuluJVMDownloader implements JVMDownloader {
             return;
         }
 
-        // Download the file
+        download(urlStr, savePath);
+    }
+
+    @Override
+    public File downloadLatestJVMTo(
+            File destDir,
+            String fileNameStem,
+            String version,
+            String bundleType,
+            boolean javafx,
+            String overridePlatform,
+            String overrideArch,
+            String overrideBitness
+    ) throws IOException {
+        Files.createDirectories(destDir.toPath());
+        String javafxStr = javafx ? "true" : "false";
+        String platform = overridePlatform != null ? overridePlatform : getPlatform();
+        String arch = overrideArch != null ? overrideArch : getArch();
+        String bitness = overrideBitness != null ? overrideBitness : "64";
+        String ext = getExt(platform, javafx, arch);
+        // The Azul "bundles/latest" endpoint with java_version=<major> returns the newest build of that major.
+        String urlStr = buildUrl(version, bundleType, javafxStr, platform, arch, bitness, ext);
+        System.out.println("Downloading: " + urlStr);
+        Path savePath = destDir.toPath().resolve(fileNameStem + "." + ext);
+        return download(urlStr, savePath) ? savePath.toFile() : null;
+    }
+
+    private static String buildUrl(
+            String version,
+            String bundleType,
+            String javafxStr,
+            String platform,
+            String arch,
+            String bitness,
+            String ext
+    ) {
+        return ZULU_BASE_URL + "java_version=" + version +
+                "&ext=" + ext + "&bundle_type=" + bundleType +
+                "&javafx=" + javafxStr + "&arch=" + arch +
+                "&hw_bitness=" + bitness + "&os=" + platform;
+    }
+
+    private static boolean download(String urlStr, Path savePath) throws IOException {
         URL url = new URL(urlStr);
         HttpURLConnection httpConn = (HttpURLConnection) url.openConnection();
-        int responseCode = httpConn.getResponseCode();
+        try {
+            int responseCode = httpConn.getResponseCode();
 
-        // Check HTTP response code
-        if (responseCode == HttpURLConnection.HTTP_OK) {
-            try (BufferedInputStream inputStream = new BufferedInputStream(httpConn.getInputStream());
-                 FileOutputStream outputStream = new FileOutputStream(savePath.toString())) {
+            // Check HTTP response code
+            if (responseCode == HttpURLConnection.HTTP_OK) {
+                try (BufferedInputStream inputStream = new BufferedInputStream(httpConn.getInputStream());
+                     FileOutputStream outputStream = new FileOutputStream(savePath.toString())) {
 
-                byte[] buffer = new byte[4096];
-                int bytesRead;
-                while ((bytesRead = inputStream.read(buffer, 0, 4096)) != -1) {
-                    outputStream.write(buffer, 0, bytesRead);
+                    byte[] buffer = new byte[4096];
+                    int bytesRead;
+                    while ((bytesRead = inputStream.read(buffer, 0, 4096)) != -1) {
+                        outputStream.write(buffer, 0, bytesRead);
+                    }
+                    System.out.println("Download complete: " + savePath);
                 }
-                System.out.println("Download complete: " + savePath);
+                return true;
+            } else {
+                System.out.println("No file to download. Server replied HTTP code: " + responseCode);
+                return false;
             }
-        } else {
-            System.out.println("No file to download. Server replied HTTP code: " + responseCode);
+        } finally {
+            httpConn.disconnect();
         }
-        httpConn.disconnect();
     }
 
     private String getPlatform() {

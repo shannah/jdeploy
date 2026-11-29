@@ -15,6 +15,13 @@ var warPath = "{{WAR_PATH}}";
 // machine the app actually runs on, mirroring the client4j launcher.
 var packageArgs = {{JAVA_ARGS}};
 var javaVersionString = "{{JAVA_VERSION}}";
+// Optional minimum runtime version of the major ("jdeploy.minJavaVersion", rfc/min-java-version.md).
+// Empty when unset, in which case runtime selection is exactly as before.
+var minJavaVersionString = "{{MIN_JAVA_VERSION}}";
+if (minJavaVersionString.indexOf('{' + '{') === 0) {
+    // Template not processed: treat as unset.
+    minJavaVersionString = '';
+}
 var tryJavaHomeFirst = false;
 var javafx = false;
 var bundleType = 'jre';
@@ -367,7 +374,79 @@ function njreWrap() {
     }
 
 
-    return {install:install};
+    /**
+     * Downloads the latest build of a Java major from Zulu and installs it into a new versioned directory
+     * inside perMajorDir (e.g. ~/.jdeploy/jre/27fx/jre-27.0.1.1). The archive is extracted into a staging
+     * directory next to it and then renamed, so a half-extracted runtime is never visible to other
+     * processes, and existing runtime directories are never modified.
+     * Used only when a minimum Java version is set.
+     * @return Promise<string> - Resolves to the versioned directory.
+     */
+    function installVersioned (version, options, perMajorDir, readVersion) {
+      const { type = 'jre', javafx = false } = options
+      let arch = process.arch
+      if (arch === 'arm64' || arch === 'aarch64') {
+        arch = 'aarch64'
+      } else {
+        arch = 'x64'
+      }
+      let q = {
+        java_version: version,
+        ext: 'zip',
+        bundle_type: type,
+        javafx: '' + javafx,
+        arch: arch,
+        hw_bitness: '64',
+      }
+      switch (process.platform) {
+        case 'darwin':
+          q.os = 'macos'
+          break
+        case 'linux':
+          q.os = 'linux'
+          q.ext = 'tar.gz'
+          break
+        case 'win32':
+        case 'win64':
+          q.os = 'windows'
+          break
+        default:
+          return Promise.reject(new Error('Unsupported operating system'))
+      }
+      let url = "https://api.azul.com/zulu/download/community/v1.0/bundles/latest/binary?"
+      Object.keys(q).forEach(key => { url += key + '=' + q[key] + '&' })
+
+      const suffix = process.pid + '-' + crypto.randomBytes(6).toString('hex')
+      const tmpdir = path.join(os.tmpdir(), 'njre-' + suffix)
+      const stagingDir = path.join(perMajorDir, '.staging-' + suffix)
+
+      return download(tmpdir, url)
+        .then(file => {
+          fs.mkdirSync(stagingDir, { recursive: true })
+          return path.extname(file) === '.zip'
+            ? extractZip(file, stagingDir)
+            : extractTarGz(file, stagingDir)
+        })
+        .then(() => {
+          try { fs.rmdirSync(tmpdir) } catch (e) {}
+          const v = readVersion(stagingDir)
+          const name = type + '-' + (v ? v : 'unknown-' + suffix)
+          const target = path.join(perMajorDir, name)
+          if (fs.existsSync(target)) {
+            // The same version was installed meanwhile: keep that one.
+            try { fs.rmSync(stagingDir, { recursive: true, force: true }) } catch (e) {}
+            return target
+          }
+          fs.renameSync(stagingDir, target)
+          return target
+        })
+        .catch(err => {
+          try { fs.rmSync(stagingDir, { recursive: true, force: true }) } catch (e) {}
+          throw err
+        })
+    }
+
+    return {install:install, installVersioned:installVersioned};
 }
 
 
@@ -523,6 +602,11 @@ function javaVersionMatch(v1, v2) {
 }
 
 var done = false;
+if (minJavaVersionString) {
+    // A minimum Java version is set: select runtimes by their release-file version.
+    done = true;
+    runWithMinimumJavaVersion();
+}
 if (tryJavaHomeFirst) {
     if (env['JAVA_HOME']) {
         var javaHomeVersion = getJavaVersion(path.join(env['JAVA_HOME'], 'bin'));
@@ -589,6 +673,280 @@ if (!done) {
 
 
 
+
+// ---------------------------------------------------------------------------------------------------
+// Minimum Java version support (rfc/min-java-version.md). Only used when minJavaVersionString is set.
+// The parse/compare rules are identical to ca.weblite.jdeploy.app.JavaRuntimeVersion (Java) and the
+// native launcher (Go): keep them in sync.
+// ---------------------------------------------------------------------------------------------------
+
+// Parses a version string into {parts: [non-negative ints], build: int|null}, or null if unparseable.
+//   1.8.0_NNN -> [8, 0, NNN]; 1.8.0 -> [8, 0]; 1.8 -> [8]; 8uNNN -> [8, 0, NNN]; 1.N... -> feature N
+//   otherwise JEP 322: the leading \d+(\.\d+)*, then an optional +NN build; other suffixes are ignored.
+function parseRuntimeVersion(v) {
+    if (v === null || typeof v === 'undefined') {
+        return null;
+    }
+    var s = String(v).trim();
+    if (s.length >= 2) {
+        var first = s.charAt(0), last = s.charAt(s.length - 1);
+        if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+            s = s.substring(1, s.length - 1).trim();
+        }
+    }
+    if (!s) {
+        return null;
+    }
+    var toInts = function(dotted) {
+        return dotted.split('.').map(function(p) { return parseInt(p, 10); });
+    };
+    var m = /^1\.(\d+(?:\.\d+)*)(?:_(\d+))?/.exec(s);
+    if (m) {
+        var parts = toInts(m[1]);
+        if (typeof m[2] !== 'undefined') {
+            parts.push(parseInt(m[2], 10));
+        }
+        return {parts: parts, build: null};
+    }
+    m = /^(\d+)u(\d+)/.exec(s);
+    if (m) {
+        return {parts: [parseInt(m[1], 10), 0, parseInt(m[2], 10)], build: null};
+    }
+    m = /^(\d+(?:\.\d+)*)(?:\+(\d+))?/.exec(s);
+    if (m) {
+        return {parts: toInts(m[1]), build: (typeof m[2] !== 'undefined') ? parseInt(m[2], 10) : null};
+    }
+    return null;
+}
+
+// Component-wise comparison with zero padding (27 == 27.0 == 27.0.0); when equal and both have a
+// build, the higher build is newer; a missing build compares equal.
+function compareRuntimeVersions(a, b) {
+    var n = Math.max(a.parts.length, b.parts.length);
+    for (var i = 0; i < n; i++) {
+        var x = i < a.parts.length ? a.parts[i] : 0;
+        var y = i < b.parts.length ? b.parts[i] : 0;
+        if (x !== y) {
+            return x < y ? -1 : 1;
+        }
+    }
+    if (a.build !== null && b.build !== null && a.build !== b.build) {
+        return a.build < b.build ? -1 : 1;
+    }
+    return 0;
+}
+
+// "Satisfies minimum": same feature version and not older than the minimum. Unknown never satisfies.
+function satisfiesMinimumVersion(runtime, minimum) {
+    return !!runtime && !!minimum && runtime.parts[0] === minimum.parts[0]
+        && compareRuntimeVersions(runtime, minimum) >= 0;
+}
+
+function formatRuntimeVersion(v) {
+    return v ? v.parts.join('.') : 'unknown';
+}
+
+// Reads the version from a release file's content: JAVA_RUNTIME_VERSION if present, else JAVA_VERSION.
+function readVersionFromReleaseContent(content) {
+    var javaVersion = null, runtimeVersion = null;
+    String(content).split(/\r?\n/).forEach(function(line) {
+        line = line.trim();
+        var eq = line.indexOf('=');
+        if (eq <= 0) {
+            return;
+        }
+        var key = line.substring(0, eq).trim();
+        var value = line.substring(eq + 1).trim();
+        if (value.length >= 2 && ((value.charAt(0) === '"' && value.charAt(value.length - 1) === '"')
+                || (value.charAt(0) === "'" && value.charAt(value.length - 1) === "'"))) {
+            value = value.substring(1, value.length - 1).trim();
+        }
+        if (key === 'JAVA_RUNTIME_VERSION') {
+            runtimeVersion = value;
+        } else if (key === 'JAVA_VERSION') {
+            javaVersion = value;
+        }
+    });
+    return runtimeVersion || javaVersion || null;
+}
+
+// Reads the parsed version of a Java home (<home>/release, or <home>/Contents/Home/release), or null.
+function readJavaHomeVersion(javaHome) {
+    var candidates = [path.join(javaHome, 'release'), path.join(javaHome, 'Contents', 'Home', 'release')];
+    for (var i = 0; i < candidates.length; i++) {
+        try {
+            if (fs.existsSync(candidates[i])) {
+                var v = parseRuntimeVersion(readVersionFromReleaseContent(fs.readFileSync(candidates[i], 'utf-8')));
+                if (v) {
+                    return v;
+                }
+            }
+        } catch (e) {}
+    }
+    return null;
+}
+
+// All Java homes in a directory that holds extracted runtimes (like getJavaHomeInPath, but every one).
+function getJavaHomesInPath(basepath) {
+    var out = [];
+    var dirs;
+    try {
+        dirs = getDirectories(basepath);
+    } catch (e) {
+        return out;
+    }
+    dirs.forEach(function(dir) {
+        var p = path.join(basepath, dir);
+        try {
+            if (os.platform() != 'darwin') {
+                out.push(p);
+                return;
+            }
+            if (fs.existsSync(path.join(p, 'Contents', 'Home'))) {
+                out.push(path.join(p, 'Contents', 'Home'));
+                return;
+            }
+            getDirectories(p).filter(function(subdir) {
+                return subdir.match(/^zulu/) && fs.existsSync(path.join(p, subdir, 'Contents', 'Home'));
+            }).forEach(function(subdir) {
+                out.push(path.join(p, subdir, 'Contents', 'Home'));
+            });
+        } catch (e) {}
+    });
+    return out;
+}
+
+// The version of a freshly extracted runtime directory, formatted for a directory name, or null.
+function readExtractedRuntimeVersion(dir) {
+    var homes = getJavaHomesInPath(dir);
+    for (var i = 0; i < homes.length; i++) {
+        var v = readJavaHomeVersion(homes[i]);
+        if (v) {
+            return formatRuntimeVersion(v);
+        }
+    }
+    return null;
+}
+
+// Installed runtimes acceptable for this app, in the same places (and with the same jdk/javafx rules) as
+// findSupportedRuntime, plus the versioned sibling directories (<type>-<version>) next to each one.
+function findInstalledRuntimes(javaVersion, jdk, javafx) {
+    var bases = [['jdk', javaVersion + 'fx']];
+    if (!javafx) bases.push(['jdk', javaVersion]);
+    if (!jdk) bases.push(['jre', javaVersion + 'fx']);
+    if (!jdk && !javafx) bases.push(['jre', javaVersion]);
+    var out = [];
+    bases.forEach(function(base) {
+        var type = base[0];
+        var perMajorDir = path.join(jdeployHomeDir, type, base[1]);
+        var entries;
+        try {
+            entries = getDirectories(perMajorDir);
+        } catch (e) {
+            return;
+        }
+        entries.sort();
+        entries.forEach(function(entry) {
+            if (entry !== type && entry.indexOf(type + '-') !== 0) {
+                return;
+            }
+            getJavaHomesInPath(path.join(perMajorDir, entry)).forEach(function(home) {
+                out.push({home: home, version: readJavaHomeVersion(home)});
+            });
+        });
+    });
+    return out;
+}
+
+// The newest runtime by release version; runtimes of unknown version are never preferred over known ones.
+function pickNewestRuntime(runtimes) {
+    var best = null;
+    runtimes.forEach(function(r) {
+        if (!best) {
+            best = r;
+        } else if (r.version && (!best.version || compareRuntimeVersions(r.version, best.version) > 0)) {
+            best = r;
+        }
+    });
+    return best;
+}
+
+function runOnJavaHome(_javaHome) {
+    env['JAVA_HOME'] = _javaHome;
+    var javaBinary = path.join(_javaHome, 'bin', 'java');
+    if (!fs.existsSync(javaBinary)) {
+        javaBinary += '.exe';
+    }
+    try {
+        fs.chmodSync(javaBinary, 0o755);
+    } catch (e) {}
+    env['PATH'] = path.join(_javaHome, 'bin') + path.delimiter + env['PATH'];
+    run(_javaHome);
+}
+
+function runWithMinimumJavaVersion() {
+    var minimum = parseRuntimeVersion(minJavaVersionString);
+    var JAVA_HOME_OVERRIDE = env['JDEPLOY_JAVA_HOME_OVERRIDE'];
+    if (JAVA_HOME_OVERRIDE && fs.existsSync(JAVA_HOME_OVERRIDE)) {
+        // An explicit override is honored, as before; warn if it is older than the minimum.
+        if (!satisfiesMinimumVersion(readJavaHomeVersion(JAVA_HOME_OVERRIDE), minimum)) {
+            console.error("Warning: JDEPLOY_JAVA_HOME_OVERRIDE (" + JAVA_HOME_OVERRIDE
+                + ") does not satisfy the minimum Java version " + minJavaVersionString + ".");
+        }
+        runOnJavaHome(JAVA_HOME_OVERRIDE);
+        return;
+    }
+    if (tryJavaHomeFirst && env['JAVA_HOME']
+            && satisfiesMinimumVersion(readJavaHomeVersion(env['JAVA_HOME']), minimum)) {
+        runOnJavaHome(env['JAVA_HOME']);
+        return;
+    }
+
+    var installed = findInstalledRuntimes(javaVersionString, bundleType === 'jdk', javafx);
+    var best = pickNewestRuntime(installed);
+    if (best && satisfiesMinimumVersion(best.version, minimum)) {
+        runOnJavaHome(best.home);
+        return;
+    }
+
+    var vs = javaVersionString + (javafx ? 'fx' : '');
+    var perMajorDir = path.join(jdeployHomeDir, bundleType, vs);
+    if (best) {
+        console.error("Installed Java runtime " + formatRuntimeVersion(best.version)
+            + " is older than the minimum Java version " + minJavaVersionString
+            + ". Downloading the latest Java " + targetJavaVersion + " runtime");
+    } else {
+        console.error("Downloading java runtime environment for version " + targetJavaVersion);
+    }
+    njre.installVersioned(targetJavaVersion, {type: bundleType, javafx: javafx}, perMajorDir, readExtractedRuntimeVersion)
+        .then(function(dir) {
+            var fresh = getJavaHomesInPath(dir).map(function(home) {
+                return {home: home, version: readJavaHomeVersion(home)};
+            });
+            var chosen = pickNewestRuntime(fresh.concat(best ? [best] : []));
+            if (!chosen) {
+                throw new Error("After install, could not find java home in " + dir);
+            }
+            if (!satisfiesMinimumVersion(chosen.version, minimum)) {
+                console.error("Warning: the newest available Java " + targetJavaVersion + " runtime ("
+                    + formatRuntimeVersion(chosen.version) + ") is older than the minimum Java version "
+                    + minJavaVersionString + ". Running on it anyway.");
+            }
+            runOnJavaHome(chosen.home);
+        })
+        .catch(function(err) {
+            if (best) {
+                console.error("Warning: failed to download a Java runtime that satisfies the minimum Java version "
+                    + minJavaVersionString + " (" + err + "). Running on Java "
+                    + formatRuntimeVersion(best.version) + " instead.");
+                runOnJavaHome(best.home);
+            } else {
+                console.error("Failed to install JRE", err);
+                // Exit with non-zero status code to signal failure to CI/CD systems
+                process.exit(1);
+            }
+        });
+}
 
 // Resolves the platform-conditional prefix syntax used in package.json
 // "jdeploy.args" entries, mirroring processArg() in the client4j launcher.
