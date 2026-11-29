@@ -19,7 +19,9 @@ public class DetailsPanel {
     private JFrame parentFrame;
     private File projectDirectory;
     
+    @SuppressWarnings("unchecked")
     public DetailsPanel() {
+        JavaVersionSelector.configure(javaVersion);
         initJdkProviderListener();
         updateJbrVariantVisibility();
     }
@@ -27,6 +29,7 @@ public class DetailsPanel {
     private JPanel panel1;
     private JTextField jarFile;
     private JComboBox javaVersion;
+    private Object loadedJavaVersion;
     private JCheckBox requiresJavaFX;
     private JCheckBox requiresFullJDK;
     private JButton selectJarFile;
@@ -140,7 +143,10 @@ public class DetailsPanel {
             }
             
             if (jdeploy.has("javaVersion")) {
-                javaVersion.setSelectedItem(String.valueOf(jdeploy.get("javaVersion")));
+                loadedJavaVersion = jdeploy.get("javaVersion");
+                JavaVersionSelector.setValue(javaVersion, String.valueOf(loadedJavaVersion));
+            } else {
+                loadedJavaVersion = null;
             }
             
             if (jdeploy.has("jdkProvider")) {
@@ -220,9 +226,10 @@ public class DetailsPanel {
             jdeploy.remove("jdk");
         }
         
-        Object selectedVersion = javaVersion.getSelectedItem();
-        if (selectedVersion != null && !selectedVersion.toString().isEmpty()) {
-            jdeploy.put("javaVersion", selectedVersion.toString());
+        @SuppressWarnings("unchecked")
+        String selectedVersion = JavaVersionSelector.getValue(javaVersion);
+        if (!selectedVersion.isEmpty()) {
+            jdeploy.put("javaVersion", JavaVersionSelector.toStoredValue(selectedVersion, loadedJavaVersion));
         }
         
         Object selectedProvider = jdkProvider.getSelectedItem();
@@ -252,7 +259,7 @@ public class DetailsPanel {
         
         requiresJavaFX.addItemListener(evt -> fireChangeEvent());
         requiresFullJDK.addItemListener(evt -> fireChangeEvent());
-        javaVersion.addItemListener(evt -> fireChangeEvent());
+        JavaVersionSelector.addChangeListener(javaVersion, this::fireChangeEvent);
         jdkProvider.addItemListener(evt -> {
             if (evt.getStateChange() == java.awt.event.ItemEvent.SELECTED) {
                 fireChangeEvent();
@@ -398,14 +405,19 @@ public class DetailsPanel {
         panel4.add(label2, cc.xy(1, 3));
         javaVersion = new JComboBox();
         final DefaultComboBoxModel defaultComboBoxModel1 = new DefaultComboBoxModel();
+        defaultComboBoxModel1.addElement("27");
+        defaultComboBoxModel1.addElement("26");
         defaultComboBoxModel1.addElement("25");
         defaultComboBoxModel1.addElement("24");
+        defaultComboBoxModel1.addElement("23");
+        defaultComboBoxModel1.addElement("22");
         defaultComboBoxModel1.addElement("21");
         defaultComboBoxModel1.addElement("20");
         defaultComboBoxModel1.addElement("17");
         defaultComboBoxModel1.addElement("11");
         defaultComboBoxModel1.addElement("8");
         javaVersion.setModel(defaultComboBoxModel1);
+        javaVersion.setEditable(true);
         panel4.add(javaVersion, cc.xy(3, 3));
         requiresJavaFX = new JCheckBox();
         requiresJavaFX.setText("Requires JavaFX");

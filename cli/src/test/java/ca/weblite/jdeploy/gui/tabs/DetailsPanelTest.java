@@ -124,6 +124,23 @@ class DetailsPanelTest {
     }
     
     @Test
+    @DisplayName("Unlisted javaVersion should survive load and save unchanged (#504)")
+    void testUnlistedJavaVersionRoundTrip() {
+        JSONObject packageJSON = new JSONObject();
+        JSONObject jdeploy = new JSONObject();
+        jdeploy.put("javaVersion", "27");
+        packageJSON.put("jdeploy", (Object) jdeploy);
+
+        panel.load(packageJSON);
+        assertTrue(panel.getJavaVersion().isEditable());
+        assertEquals("27", panel.getJavaVersion().getSelectedItem());
+
+        JSONObject saved = new JSONObject();
+        panel.save(saved);
+        assertEquals("27", saved.getJSONObject("jdeploy").getString("javaVersion"));
+    }
+
+    @Test
     @DisplayName("Should load jdkProvider from jdeploy object")
     void testLoadJdkProvider() {
         JSONObject packageJSON = new JSONObject();

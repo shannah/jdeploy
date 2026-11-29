@@ -4,10 +4,17 @@ import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import javax.swing.JComboBox;
+import javax.swing.text.JTextComponent;
 
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -305,6 +312,90 @@ class JavaRuntimePanelTest {
         assertEquals(original.getString("javaVersion"), saved.getString("javaVersion"));
         assertEquals(original.getString("jdkProvider"), saved.getString("jdkProvider"));
         assertEquals(original.getString("jbrVariant"), saved.getString("jbrVariant"));
+    }
+
+    // ========== JAVA VERSION SELECTOR TESTS (#504) ==========
+
+    @Test
+    @DisplayName("Java version selector should be editable and offer current releases")
+    void testJavaVersionSelectorIsEditableWithCurrentReleases() {
+        JComboBox<String> combo = panel.getJavaVersion();
+        assertTrue(combo.isEditable());
+        List<String> items = new ArrayList<>();
+        for (int i = 0; i < combo.getItemCount(); i++) {
+            items.add(combo.getItemAt(i));
+        }
+        assertTrue(items.contains("27"));
+        assertTrue(items.contains("26"));
+        assertTrue(items.contains("25"));
+        assertTrue(items.contains("21"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"27", "26", "25", "24", "23", "22", "21", "17", "11", "8", "1.8", "99"})
+    @DisplayName("javaVersion should survive load and save unchanged, listed or not")
+    void testJavaVersionRoundTripsUnchanged(String version) {
+        JSONObject original = new JSONObject();
+        original.put("javaVersion", version);
+
+        panel.load(original);
+        assertEquals(version, panel.getJavaVersion().getSelectedItem());
+
+        JSONObject saved = new JSONObject();
+        panel.save(saved);
+
+        assertEquals(version, saved.get("javaVersion"));
+    }
+
+    @Test
+    @DisplayName("Unlisted javaVersion should be kept when saving into the same object")
+    void testUnlistedJavaVersionKeptInPlace() {
+        JSONObject jdeploy = new JSONObject();
+        jdeploy.put("javaVersion", "27");
+        jdeploy.put("jar", "app.jar");
+
+        panel.load(jdeploy);
+        panel.save(jdeploy);
+
+        assertEquals("27", jdeploy.getString("javaVersion"));
+    }
+
+    @Test
+    @DisplayName("Numeric javaVersion should be written back with its original JSON type")
+    void testNumericJavaVersionKeepsType() {
+        JSONObject original = new JSONObject();
+        original.put("javaVersion", 27);
+
+        panel.load(original);
+        JSONObject saved = new JSONObject();
+        panel.save(saved);
+
+        assertEquals(27, saved.get("javaVersion"));
+    }
+
+    @Test
+    @DisplayName("A version typed into the selector should be saved")
+    void testTypedJavaVersionIsSaved() {
+        JSONObject jdeploy = new JSONObject();
+        jdeploy.put("javaVersion", "21");
+        panel.load(jdeploy);
+
+        JTextComponent editor = (JTextComponent) panel.getJavaVersion().getEditor().getEditorComponent();
+        editor.setText("26");
+
+        JSONObject saved = new JSONObject();
+        panel.save(saved);
+
+        assertEquals("26", saved.getString("javaVersion"));
+    }
+
+    @Test
+    @DisplayName("Typing into the selector should fire change events")
+    void testTypingFiresChangeEvent() {
+        panel.addChangeListener(evt -> changeListenerCallCount.incrementAndGet());
+        JTextComponent editor = (JTextComponent) panel.getJavaVersion().getEditor().getEditorComponent();
+        editor.setText("28");
+        assertTrue(changeListenerCallCount.get() > 0);
     }
 
     // ========== JBR VARIANT VISIBILITY TESTS ==========

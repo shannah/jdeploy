@@ -75,9 +75,14 @@
               <forms/>
             </constraints>
             <properties>
+              <editable value="true"/>
               <model>
+                <item value="27"/>
+                <item value="26"/>
                 <item value="25"/>
                 <item value="24"/>
+                <item value="23"/>
+                <item value="22"/>
                 <item value="21"/>
                 <item value="20"/>
                 <item value="17"/>
