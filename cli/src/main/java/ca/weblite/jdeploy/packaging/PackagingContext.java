@@ -2,6 +2,7 @@ package ca.weblite.jdeploy.packaging;
 
 import ca.weblite.jdeploy.JDeploy;
 import ca.weblite.jdeploy.factories.JDeployKeyProviderFactory;
+import ca.weblite.jdeploy.services.JavaVersionExtractor;
 import ca.weblite.jdeploy.services.PackageSigningService;
 import ca.weblite.jdeploy.services.VersionCleaner;
 import ca.weblite.tools.security.KeyProvider;
@@ -242,8 +243,18 @@ public class PackagingContext {
         return out;
     }
 
+    /**
+     * Returns the major Java version from {@code jdeploy.javaVersion}.  The legacy "1.N" form
+     * is normalized to N (e.g. "1.8" gives 8).
+     *
+     * @throws IllegalArgumentException if javaVersion is set but is not a valid major version.
+     */
     public int getJavaVersion(int defaultValue) {
-        return getInt("javaVersion", defaultValue);
+        Object value = mj().get("javaVersion");
+        if (value == null) {
+            return defaultValue;
+        }
+        return new JavaVersionExtractor().parseMajorJavaVersion("jdeploy.javaVersion", value);
     }
 
     public String getPreCopyScript(String defaultValue) {
