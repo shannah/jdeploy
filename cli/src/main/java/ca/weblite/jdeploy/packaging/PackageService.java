@@ -4,6 +4,7 @@ import ca.weblite.jdeploy.BundleConstants;
 import ca.weblite.jdeploy.JDeploy;
 import ca.weblite.jdeploy.app.AppInfo;
 import ca.weblite.jdeploy.app.JVMSpecification;
+import ca.weblite.jdeploy.app.JavaRuntimeRequirements;
 import ca.weblite.jdeploy.models.CommandSpecParser;
 import ca.weblite.jdeploy.models.DocumentTypeAssociation;
 import ca.weblite.jdeploy.app.permissions.PermissionRequest;
@@ -109,6 +110,7 @@ public class PackageService implements BundleConstants {
             PackagingContext context,
             BundlerSettings bundlerSettings
         ) throws IOException {
+        checkJavaRuntimeRequirements(context);
         if (isBuildRequired(context)) {
             if (projectBuilderService.isBuildSupported(context)) {
                 context.out.println("Building project...");
@@ -432,6 +434,7 @@ public class PackageService implements BundleConstants {
 
     public void copyToBin(PackagingContext context) throws IOException {
 
+        checkJavaRuntimeRequirements(context);
         loadDefaults();
         if (context.getPreCopyScript(null) != null) {
             int code = 0;
@@ -933,6 +936,7 @@ public class PackageService implements BundleConstants {
             jvmSpec.javaVersion = context.getJavaVersion(DEFAULT_JAVA_VERSION);
             jvmSpec.javafx = "true".equals(context.getString("javafx", "false"));
             jvmSpec.jdk = "true".equals(context.getString("jdk", "false"));
+            jvmSpec.minJavaVersion = getMinJavaVersion(context);
             appInfo.setJVMSpecification(jvmSpec);
         }
 
@@ -1100,6 +1104,7 @@ public class PackageService implements BundleConstants {
 
     private String processJdeployTemplate(PackagingContext context, String jdeployContents) {
         jdeployContents = jdeployContents.replace("{{JAVA_VERSION}}", String.valueOf(context.getJavaVersion(DEFAULT_JAVA_VERSION)));
+        jdeployContents = applyMinJavaVersion(jdeployContents, getMinJavaVersion(context));
         jdeployContents = jdeployContents.replace("{{PORT}}", String.valueOf(context.getPort(0)));
         // Inject the "jdeploy.args" array as a JSON literal so the launcher can
         // apply publisher-declared JVM/program args (e.g. --add-opens) at runtime.
@@ -1129,6 +1134,49 @@ public class PackageService implements BundleConstants {
             throw new RuntimeException("No main class or jar specified.  Cannot fill template");
         }
         return jdeployContents;
+    }
+
+    /**
+     * Substitutes {@code {{MIN_JAVA_VERSION}}} in the jdeploy.js template: the trimmed
+     * {@code jdeploy.minJavaVersion}, or the empty string when it is unset (which keeps the shim's
+     * runtime selection exactly as before). The value is escaped for a double-quoted JS string literal.
+     */
+    static String applyMinJavaVersion(String jdeployContents, String minJavaVersion) {
+        String value = minJavaVersion == null ? "" : minJavaVersion.trim();
+        String quoted = JSONObject.quote(value);
+        // JSONObject.quote returns a JSON string literal including the surrounding quotes.
+        String escaped = quoted.substring(1, quoted.length() - 1);
+        return jdeployContents.replace("{{MIN_JAVA_VERSION}}", escaped);
+    }
+
+    /**
+     * The trimmed {@code jdeploy.minJavaVersion} string, or null when it is absent or blank. Read as a
+     * string, independently of how {@code javaVersion} is parsed.
+     */
+    static String getMinJavaVersion(PackagingContext context) {
+        Object value = context.mj().get(JavaRuntimeRequirements.MIN_JAVA_VERSION_KEY);
+        if (value == null) {
+            return null;
+        }
+        String s = String.valueOf(value).trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    /**
+     * Validates {@code jdeploy.minJavaVersion} and {@code jdeploy.javaUpdatePolicy}
+     * (rfc/min-java-version.md).
+     *
+     * @return an error message naming the field and the expected format, or null when valid.
+     */
+    public static String validateJavaRuntimeRequirements(PackagingContext context) {
+        return JavaRuntimeRequirements.validate(context.mj(), String.valueOf(DEFAULT_JAVA_VERSION));
+    }
+
+    private void checkJavaRuntimeRequirements(PackagingContext context) {
+        String error = validateJavaRuntimeRequirements(context);
+        if (error != null) {
+            fail(context, error, 1);
+        }
     }
 
     /**
