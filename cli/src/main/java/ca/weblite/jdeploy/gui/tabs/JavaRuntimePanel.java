@@ -60,6 +60,7 @@ public class JavaRuntimePanel extends JPanel {
     private JTextField jarFile;
     private JButton selectJarFile;
     private JComboBox<String> javaVersion;
+    private Object loadedJavaVersion;
     private JCheckBox requiresJavaFX;
     private JCheckBox requiresFullJDK;
     private JCheckBox singleton;
@@ -107,7 +108,8 @@ public class JavaRuntimePanel extends JPanel {
         JLabel javaVersionLabel = new JLabel("Java Version");
         root.add(javaVersionLabel, cc.xy(1, 3));
 
-        javaVersion = new JComboBox<>(new String[]{"25", "24", "21", "20", "17", "11", "8"});
+        javaVersion = new JComboBox<>();
+        JavaVersionSelector.configure(javaVersion);
         root.add(javaVersion, cc.xy(3, 3));
 
         // Row 5: Requires JavaFX
@@ -256,7 +258,10 @@ public class JavaRuntimePanel extends JPanel {
         }
 
         if (jdeploy.has("javaVersion")) {
-            javaVersion.setSelectedItem(String.valueOf(jdeploy.get("javaVersion")));
+            loadedJavaVersion = jdeploy.get("javaVersion");
+            JavaVersionSelector.setValue(javaVersion, String.valueOf(loadedJavaVersion));
+        } else {
+            loadedJavaVersion = null;
         }
 
         if (jdeploy.has("jdkProvider")) {
@@ -314,9 +319,9 @@ public class JavaRuntimePanel extends JPanel {
         }
 
         // Save javaVersion
-        Object selectedVersion = javaVersion.getSelectedItem();
-        if (selectedVersion != null && !selectedVersion.toString().isEmpty()) {
-            jdeploy.put("javaVersion", selectedVersion.toString());
+        String selectedVersion = JavaVersionSelector.getValue(javaVersion);
+        if (!selectedVersion.isEmpty()) {
+            jdeploy.put("javaVersion", JavaVersionSelector.toStoredValue(selectedVersion, loadedJavaVersion));
         }
 
         // Save jdkProvider and jbrVariant
@@ -354,7 +359,7 @@ public class JavaRuntimePanel extends JPanel {
         requiresJavaFX.addItemListener(evt -> fireChangeEvent());
         requiresFullJDK.addItemListener(evt -> fireChangeEvent());
         singleton.addItemListener(evt -> fireChangeEvent());
-        javaVersion.addItemListener(evt -> fireChangeEvent());
+        JavaVersionSelector.addChangeListener(javaVersion, this::fireChangeEvent);
         jdkProvider.addItemListener(evt -> {
             if (evt.getStateChange() == ItemEvent.SELECTED) {
                 fireChangeEvent();
