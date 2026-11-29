@@ -1,5 +1,6 @@
 package ca.weblite.jdeploy.jvmdownloader;
 
+import java.io.File;
 import java.io.IOException;
 
 public interface JVMDownloader {
@@ -24,4 +25,25 @@ public interface JVMDownloader {
             String overrideArch,
             String overrideBitness
     ) throws IOException;
+
+    /**
+     * Downloads the latest build of a Java major version into {@code destDir}, as a file named
+     * {@code fileNameStem + "." + <archive extension>}. Used when a minimum Java version must be met
+     * (rfc/min-java-version.md), so that the result can be inspected and moved into a versioned name without
+     * touching the legacy cache entry.
+     *
+     * @return the downloaded archive, or null when the provider has nothing to download.
+     */
+    default File downloadLatestJVMTo(
+            File destDir,
+            String fileNameStem,
+            String version,
+            String bundleType,
+            boolean javafx,
+            String overridePlatform,
+            String overrideArch,
+            String overrideBitness
+    ) throws IOException {
+        throw new IOException("This JVM downloader does not support downloading to a given file");
+    }
 }
